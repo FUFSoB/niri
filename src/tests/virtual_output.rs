@@ -10,6 +10,7 @@ use super::client::ClientId;
 use super::*;
 use crate::layout::{ActivateWindow, AddWindowTarget};
 use crate::niri::RedrawState;
+use crate::utils::get_monotonic_time;
 use crate::window::mapped::MappedId;
 use crate::window::Mapped;
 
@@ -395,6 +396,34 @@ fn headless_redraw_keeps_frame_callback_pacing() {
             state.redraw_state,
             RedrawState::WaitingForEstimatedVBlank(t) if t == token
         ));
+    }
+}
+
+#[test]
+fn virtual_output_refresh_cycles_stay_on_a_grid() {
+    let mut f = Fixture::new();
+    create_virtual(&mut f, "virt").unwrap();
+    let output = output_named(&mut f, "virt").unwrap();
+
+    let base = get_monotonic_time();
+    f.niri().virtual_output_presented(&output, base);
+    let interval = f.niri().output_state[&output]
+        .frame_clock
+        .refresh_interval()
+        .unwrap();
+
+    // Redraws come whenever a client commits. They must not move the refresh cycles, otherwise
+    // clients get frame callbacks at uneven intervals.
+    for _ in 0..3 {
+        std::thread::sleep(interval / 5);
+        f.niri().queue_redraw(&output);
+        f.niri_state().refresh_and_flush_clients();
+
+        let next = f.niri().output_state[&output]
+            .frame_clock
+            .next_presentation_time();
+        assert!(next > base);
+        assert_eq!((next - base).as_nanos() % interval.as_nanos(), 0);
     }
 }
 

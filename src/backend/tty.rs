@@ -1877,11 +1877,15 @@ impl Tty {
         }
     }
 
-    fn on_estimated_vblank_timer(&self, niri: &mut Niri, output: Output) {
+    fn on_estimated_vblank_timer(&self, niri: &mut Niri, output: Output, vblank_time: Duration) {
         let span = tracy_client::span!("Tty::on_estimated_vblank_timer");
 
         let name = output.name();
         span.emit_text(&name);
+
+        if VirtualOutputMarker::is_virtual(&output) {
+            niri.virtual_output_presented(&output, vblank_time);
+        }
 
         let Some(output_state) = niri.output_state.get_mut(&output) else {
             error!("missing output state for {name}");
@@ -2424,27 +2428,20 @@ impl Tty {
         target_presentation_time: Duration,
     ) -> RenderResult {
         use smithay::backend::renderer::element::RenderElementStates;
-        use smithay::wayland::presentation::Refresh;
-
-        let now = get_monotonic_time();
 
         let states = RenderElementStates::default();
-        let mut presentation_feedbacks = niri.take_presentation_feedbacks(output, &states);
-        presentation_feedbacks.presented::<_, smithay::utils::Monotonic>(
-            now,
-            Refresh::Unknown,
-            0,
-            wp_presentation_feedback::Kind::empty(),
-        );
+        let presentation_feedbacks = niri.take_presentation_feedbacks(output, &states);
 
-        // Update the frame clock so animation timing works correctly.
         let Some(output_state) = niri.output_state.get_mut(output) else {
             error!("missing output state for output {}", output.name());
             return RenderResult::Skipped;
         };
-        output_state.frame_clock.presented(now);
+        output_state
+            .virtual_presentation_feedbacks
+            .push(presentation_feedbacks);
 
-        // Use the estimated vblank timer to pace redraws, just like physical outputs.
+        // Use the estimated vblank timer to pace redraws, just like physical outputs. It also
+        // updates the frame clock and sends the presentation feedback.
         queue_estimated_vblank_timer(niri, output.clone(), target_presentation_time);
 
         RenderResult::Submitted
@@ -3461,13 +3458,16 @@ fn queue_estimated_vblank_timer(
 
     trace!("queueing estimated vblank timer to fire in {duration:?}");
 
+    let vblank_time = now + duration;
     let timer = Timer::from_duration(duration);
     let token = niri
         .event_loop
         .insert_source(timer, move |_, _, data| {
-            data.backend
-                .tty()
-                .on_estimated_vblank_timer(&mut data.niri, output.clone());
+            data.backend.tty().on_estimated_vblank_timer(
+                &mut data.niri,
+                output.clone(),
+                vblank_time,
+            );
             TimeoutAction::Drop
         })
         .unwrap();

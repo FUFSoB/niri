@@ -61,6 +61,7 @@ use smithay::reexports::calloop::{
     Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
 };
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
 use smithay::reexports::wayland_protocols_misc::server_decoration as _server_decoration;
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
@@ -95,7 +96,7 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraintsState};
 use smithay::wayland::pointer_gestures::PointerGesturesState;
-use smithay::wayland::presentation::PresentationState;
+use smithay::wayland::presentation::{PresentationState, Refresh};
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::security_context::SecurityContextState;
 use smithay::wayland::selection::data_device::{set_data_device_selection, DataDeviceState};
@@ -592,6 +593,10 @@ pub struct OutputState {
     /// Last sequence received in a vblank event.
     pub last_drm_sequence: Option<u32>,
     pub vblank_throttle: VBlankThrottle,
+    /// Presentation feedback of a virtual output's current refresh cycle.
+    ///
+    /// Sent when the cycle ends, in [`Niri::virtual_output_presented`].
+    pub virtual_presentation_feedbacks: Vec<OutputPresentationFeedback>,
     /// Sequence for frame callback throttling.
     ///
     /// We want to send frame callbacks for each surface at most once per monitor refresh cycle.
@@ -3739,6 +3744,7 @@ impl Niri {
             frame_clock: FrameClock::new(refresh_interval, vrr),
             last_drm_sequence: None,
             vblank_throttle: VBlankThrottle::new(self.event_loop.clone(), name.connector.clone()),
+            virtual_presentation_feedbacks: Vec::new(),
             frame_callback_sequence: 0,
             backdrop_buffer: SolidColorBuffer::new(size, backdrop_color),
             xray: Xray::new(),
@@ -7182,12 +7188,62 @@ impl Niri {
         }
     }
 
+    /// Ends a refresh cycle of a virtual output.
+    ///
+    /// Virtual outputs have no VBlank, so `vblank_time`, the time the estimated VBlank timer was
+    /// set to, stands in for it. It must not be the time of a redraw: the next cycle is counted
+    /// from it, and redraws happen whenever a client commits. Clients would then get their frame
+    /// callbacks at uneven intervals, between right away and almost two cycles.
+    pub fn virtual_output_presented(&mut self, output: &Output, vblank_time: Duration) {
+        let Some(state) = self.output_state.get_mut(output) else {
+            return;
+        };
+
+        state.frame_clock.presented(vblank_time);
+
+        let refresh = match state.frame_clock.refresh_interval() {
+            Some(refresh) => Refresh::Fixed(refresh),
+            None => Refresh::Unknown,
+        };
+        for mut feedback in state.virtual_presentation_feedbacks.drain(..) {
+            feedback.presented::<_, smithay::utils::Monotonic>(
+                vblank_time,
+                refresh,
+                0,
+                wp_presentation_feedback::Kind::Vsync,
+            );
+        }
+    }
+
     pub fn take_presentation_feedbacks(
         &mut self,
         output: &Output,
         render_element_states: &RenderElementStates,
     ) -> OutputPresentationFeedback {
         let mut feedback = OutputPresentationFeedback::new(output);
+
+        // Virtual outputs don't update the primary scanout output of the surfaces on them, so it
+        // may be missing, or left from a monitor. Like with frame callbacks, a window belongs to
+        // the output it is on, and not to those that show its mirrors.
+        let is_virtual = crate::backend::VirtualOutputMarker::is_virtual(output);
+        let primary_output = |surface: &WlSurface, states: &SurfaceData| {
+            if is_virtual {
+                Some(output.clone())
+            } else {
+                surface_primary_scanout_output(surface, states)
+            }
+        };
+        let mut source_output = HashMap::new();
+        if is_virtual {
+            for (monitor, mapped) in self.layout.windows() {
+                let Some(monitor) = monitor else {
+                    continue;
+                };
+                source_output
+                    .entry(mapped.source_id())
+                    .or_insert_with(|| monitor.output().clone());
+            }
+        }
 
         if let CursorImageStatus::Surface(surface) = &self.cursor_manager.cursor_image() {
             take_presentation_feedback_surface_tree(
@@ -7220,38 +7276,36 @@ impl Niri {
         }
 
         for mapped in self.layout.windows_for_output(output) {
-            mapped.window.take_presentation_feedback(
-                &mut feedback,
-                surface_primary_scanout_output,
-                |surface, _| {
+            if is_virtual && source_output.get(&mapped.source_id()) != Some(output) {
+                continue;
+            }
+
+            mapped
+                .window
+                .take_presentation_feedback(&mut feedback, primary_output, |surface, _| {
                     surface_presentation_feedback_flags_from_states(
                         surface,
                         None,
                         render_element_states,
                     )
-                },
-            )
+                })
         }
 
         for surface in layer_map_for_output(output).layers() {
-            surface.take_presentation_feedback(
-                &mut feedback,
-                surface_primary_scanout_output,
-                |surface, _| {
-                    surface_presentation_feedback_flags_from_states(
-                        surface,
-                        None,
-                        render_element_states,
-                    )
-                },
-            );
+            surface.take_presentation_feedback(&mut feedback, primary_output, |surface, _| {
+                surface_presentation_feedback_flags_from_states(
+                    surface,
+                    None,
+                    render_element_states,
+                )
+            });
         }
 
         if let Some(surface) = &self.output_state[output].lock_surface {
             take_presentation_feedback_surface_tree(
                 surface.wl_surface(),
                 &mut feedback,
-                surface_primary_scanout_output,
+                primary_output,
                 |surface, _| {
                     surface_presentation_feedback_flags_from_states(
                         surface,

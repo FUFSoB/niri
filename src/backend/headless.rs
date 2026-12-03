@@ -26,12 +26,10 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::input;
 use smithay::reexports::input::Libinput;
-use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 #[cfg(feature = "xdp-gnome-screencast")]
 use smithay::utils::DeviceFd;
 use smithay::utils::Size;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal};
-use smithay::wayland::presentation::Refresh;
 
 use super::{virtual_output, IpcOutputMap, OutputId, RenderResult, VirtualOutputMarker};
 use crate::niri::{Niri, RedrawState, State};
@@ -422,16 +420,12 @@ impl Headless {
         let now = get_monotonic_time();
 
         let states = RenderElementStates::default();
-        let mut presentation_feedbacks = niri.take_presentation_feedbacks(output, &states);
-        presentation_feedbacks.presented::<_, smithay::utils::Monotonic>(
-            now,
-            Refresh::Unknown,
-            0,
-            wp_presentation_feedback::Kind::empty(),
-        );
+        let presentation_feedbacks = niri.take_presentation_feedbacks(output, &states);
 
         let output_state = niri.output_state.get_mut(output).unwrap();
-        output_state.frame_clock.presented(now);
+        output_state
+            .virtual_presentation_feedbacks
+            .push(presentation_feedbacks);
 
         // Pace redraws with an estimated vblank timer, like virtual outputs on the TTY backend.
         // The frame callback sequence only advances when the timer fires, so clients get at most
@@ -457,10 +451,14 @@ impl Headless {
         }
 
         let output_clone = output.clone();
+        let vblank_time = now + duration;
         let timer = Timer::from_duration(duration);
         let token = niri
             .event_loop
             .insert_source(timer, move |_, _, data| {
+                data.niri
+                    .virtual_output_presented(&output_clone, vblank_time);
+
                 let Some(output_state) = data.niri.output_state.get_mut(&output_clone) else {
                     return TimeoutAction::Drop;
                 };
