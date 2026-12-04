@@ -1,8 +1,10 @@
 use smithay::backend::input::{
-    Device, DeviceCapability, Event, InputBackend, InputTime, KeyState, KeyboardKeyEvent, Keycode,
-    UnusedEvent,
+    AbsolutePositionEvent, Device, DeviceCapability, Event, InputBackend, InputTime, KeyState,
+    KeyboardKeyEvent, Keycode, TouchDownEvent, TouchEvent, TouchFrameEvent, TouchMotionEvent,
+    TouchSlot, TouchUpEvent, UnusedEvent,
 };
 use smithay::output::Output;
+use smithay::utils::{Logical, Point};
 
 use crate::input::backend_ext::NiriInputDevice;
 
@@ -16,6 +18,15 @@ pub struct TestKeyboardKeyEvent {
     pub code: Keycode,
     pub state: KeyState,
     pub count: u32,
+}
+
+/// Any touch event.
+///
+/// The location is in the logical coordinates of the output that the touchscreen is mapped to.
+pub struct TestTouchEvent {
+    pub time: InputTime,
+    pub slot: u32,
+    pub location: Point<f64, Logical>,
 }
 
 impl InputBackend for TestInputBackend {
@@ -36,11 +47,11 @@ impl InputBackend for TestInputBackend {
     type GestureHoldBeginEvent = UnusedEvent;
     type GestureHoldEndEvent = UnusedEvent;
 
-    type TouchDownEvent = UnusedEvent;
-    type TouchUpEvent = UnusedEvent;
-    type TouchMotionEvent = UnusedEvent;
+    type TouchDownEvent = TestTouchEvent;
+    type TouchUpEvent = TestTouchEvent;
+    type TouchMotionEvent = TestTouchEvent;
     type TouchCancelEvent = UnusedEvent;
-    type TouchFrameEvent = UnusedEvent;
+    type TouchFrameEvent = TestTouchEvent;
     type TabletToolAxisEvent = UnusedEvent;
     type TabletToolProximityEvent = UnusedEvent;
     type TabletToolTipEvent = UnusedEvent;
@@ -102,3 +113,42 @@ impl KeyboardKeyEvent<TestInputBackend> for TestKeyboardKeyEvent {
         self.count
     }
 }
+
+impl Event<TestInputBackend> for TestTouchEvent {
+    fn time(&self) -> InputTime {
+        self.time
+    }
+
+    fn device(&self) -> <TestInputBackend as InputBackend>::Device {
+        TestInputDevice
+    }
+}
+
+impl TouchEvent<TestInputBackend> for TestTouchEvent {
+    fn slot(&self) -> TouchSlot {
+        TouchSlot::from(Some(self.slot))
+    }
+}
+
+impl AbsolutePositionEvent<TestInputBackend> for TestTouchEvent {
+    fn x(&self) -> f64 {
+        self.location.x
+    }
+
+    fn y(&self) -> f64 {
+        self.location.y
+    }
+
+    fn x_transformed(&self, _width: i32) -> f64 {
+        self.location.x
+    }
+
+    fn y_transformed(&self, _height: i32) -> f64 {
+        self.location.y
+    }
+}
+
+impl TouchDownEvent<TestInputBackend> for TestTouchEvent {}
+impl TouchUpEvent<TestInputBackend> for TestTouchEvent {}
+impl TouchMotionEvent<TestInputBackend> for TestTouchEvent {}
+impl TouchFrameEvent<TestInputBackend> for TestTouchEvent {}

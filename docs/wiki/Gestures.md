@@ -93,6 +93,29 @@ You can customize the look of the window insertion preview in the [`insert-hint`
 
 <sup>Since: 25.11</sup> Tap with a second finger while moving to toggle between floating and tiling layout to put the window into.
 
+#### Workspace Switch
+
+<sup>Since: next release</sup>
+
+Switch workspaces with a three-finger vertical swipe.
+
+#### Horizontal View Movement
+
+<sup>Since: next release</sup>
+
+Move the view horizontally with a three-finger horizontal swipe.
+
+#### Open and Close the Overview
+
+<sup>Since: next release</sup>
+
+Open the overview with a four-finger vertical swipe up, close it with a swipe down.
+
+When the third finger lands, the window under the fingers gets its touch cancelled, and a swipe doesn't change the focus.
+For this reason, a tap focuses a window when the finger lifts, rather than when it lands.
+
+You can disable these swipes in the [`touchscreen-swipe` gestures config](./Configuration:-Gestures.md#touchscreen-swipe), for example to use apps with their own gestures for three or more fingers.
+
 ### Tablet
 
 #### Interactive Move

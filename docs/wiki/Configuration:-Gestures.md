@@ -28,6 +28,10 @@ gestures {
         // bottom-left
         // bottom-right
     }
+
+    touchscreen-swipe {
+        // off
+    }
 }
 ```
 
@@ -113,3 +117,23 @@ gestures {
 ```
 
 You can also customize hot corners per-output [in the output config](./Configuration:-Outputs.md#hot-corners).
+
+### `touchscreen-swipe`
+
+<sup>Since: next release</sup>
+
+Three- and four-finger [swipes on a touchscreen](./Gestures.md#touchscreen).
+
+`off` disables them, then all fingers go to the windows.
+
+```kdl
+// Disable the touchscreen swipes.
+gestures {
+    touchscreen-swipe {
+        off
+    }
+}
+```
+
+You can also turn them on and off at runtime with the `toggle-touchscreen-gestures`, `enable-touchscreen-gestures` and `disable-touchscreen-gestures` actions.
+These take precedence over the config until niri restarts.

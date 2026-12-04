@@ -1457,6 +1457,9 @@ mod tests {
                     trigger-width 10
                     max-speed 50
                 }
+                touchscreen-swipe {
+                    off
+                }
             }
 
             environment {
@@ -2310,6 +2313,9 @@ mod tests {
                     top_right: false,
                     bottom_left: false,
                     bottom_right: false,
+                },
+                touchscreen_swipe: TouchscreenSwipe {
+                    off: true,
                 },
             },
             overview: Overview {

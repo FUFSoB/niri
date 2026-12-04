@@ -1153,6 +1153,14 @@ pub enum Action {
     DebugToggleDamage {},
     /// Toggle the touchpad on/off at runtime.
     ToggleTouchpad {},
+    /// Toggle the three- and four-finger touchscreen gestures on/off at runtime.
+    ToggleTouchscreenGestures {},
+    /// Enable the three- and four-finger touchscreen gestures at runtime.
+    EnableTouchscreenGestures {},
+    /// Disable the three- and four-finger touchscreen gestures at runtime.
+    ///
+    /// All fingers then go to the windows.
+    DisableTouchscreenGestures {},
     /// Move the focused window between the floating and the tiling layout.
     ToggleWindowFloating {
         /// Id of the window to move.

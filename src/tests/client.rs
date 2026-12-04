@@ -43,6 +43,7 @@ use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::{self, WlSurface};
+use wayland_client::protocol::wl_touch::{self, WlTouch};
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
 
 use crate::utils::id::IdCounter;
@@ -76,6 +77,9 @@ pub struct State {
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
+
+    /// Touch events since the last [`State::take_touch_events()`], without the locations.
+    pub touch_events: Vec<String>,
 }
 
 pub struct Window {
@@ -110,6 +114,7 @@ pub struct LayerSurface {
 #[derive(Debug, Default)]
 pub struct Seat {
     pub keyboard: Option<Keyboard>,
+    pub touch: Option<WlTouch>,
 }
 
 #[derive(Debug)]
@@ -279,6 +284,7 @@ impl Client {
             ksim: None,
             windows: Vec::new(),
             layers: Vec::new(),
+            touch_events: Vec::new(),
         };
 
         Self {
@@ -341,6 +347,10 @@ impl Client {
 }
 
 impl State {
+    pub fn take_touch_events(&mut self) -> String {
+        std::mem::take(&mut self.touch_events).join(", ")
+    }
+
     pub fn create_surface(&mut self) -> WlSurface {
         let compositor = self.compositor.as_ref().unwrap();
         let surface = compositor.create_surface(&self.qh, ());
@@ -812,6 +822,14 @@ impl Dispatch<WlSeat, ()> for State {
                         keyboard.proxy.release();
                     }
                 }
+
+                if capabilities.contains(wl_seat::Capability::Touch) {
+                    if data.touch.is_none() {
+                        data.touch = Some(seat.get_touch(qh, ()));
+                    }
+                } else if let Some(touch) = data.touch.take() {
+                    touch.release();
+                }
             }
             wl_seat::Event::Name { .. } => (),
             _ => unreachable!(),
@@ -887,6 +905,27 @@ impl Dispatch<WlKeyboard, WlSeat> for State {
             wl_keyboard::Event::RepeatInfo { .. } => (),
             _ => unreachable!(),
         }
+    }
+}
+
+impl Dispatch<WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _touch: &WlTouch,
+        event: <WlTouch as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        let event = match event {
+            wl_touch::Event::Down { id, .. } => format!("down {id}"),
+            wl_touch::Event::Up { id, .. } => format!("up {id}"),
+            wl_touch::Event::Motion { id, .. } => format!("motion {id}"),
+            wl_touch::Event::Frame => return,
+            wl_touch::Event::Cancel => String::from("cancel"),
+            _ => unreachable!(),
+        };
+        state.touch_events.push(event);
     }
 }
 

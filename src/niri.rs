@@ -22,7 +22,7 @@ use niri_config::{
     Modifiers, OutputName, TrackLayout, WarpMouseToFocusMode, WorkspaceReference, Xkb,
 };
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::input::{InputTime, Keycode};
+use smithay::backend::input::{InputTime, Keycode, TouchSlot};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
@@ -348,6 +348,9 @@ pub struct Niri {
     /// Runtime toggle for touchpad disabled state (combined with config.touchpad.off).
     pub touchpad_disabled_by_toggle: bool,
 
+    /// Runtime toggle for the touchscreen gestures, takes precedence over the config.
+    pub touchscreen_gestures_override: Option<bool>,
+
     pub devices: HashSet<input::Device>,
     pub tablets: HashMap<input::Device, TabletData>,
     pub touch: HashSet<input::Device>,
@@ -492,6 +495,10 @@ pub struct Niri {
     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
+    /// Last known locations of all touch points that are down.
+    pub touch_points: HashMap<TouchSlot, Point<f64, Logical>>,
+    /// What the touch that's currently down will focus, unless it becomes a gesture.
+    pub pending_touch_focus: Option<PendingTouchFocus>,
     /// Output where the ongoing zoom pinch gesture began, if any.
     pub zoom_pinch_output: Option<WeakOutput>,
     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
@@ -670,6 +677,13 @@ pub enum KeyboardFocus {
     ExitConfirmDialog,
     Overview,
     Mru,
+}
+
+/// What a touch will focus, see [`Niri::apply_pending_touch_focus()`].
+pub struct PendingTouchFocus {
+    pub window: Option<MappedId>,
+    pub output: Option<Output>,
+    pub layer: Option<LayerSurface>,
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -3286,6 +3300,7 @@ impl Niri {
             monitors_active: true,
             is_lid_closed: false,
             touchpad_disabled_by_toggle: false,
+            touchscreen_gestures_override: None,
 
             devices: HashSet::new(),
             tablets: HashMap::new(),
@@ -3375,6 +3390,8 @@ impl Niri {
             pointer_constraint_position_hint: None,
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
+            touch_points: HashMap::new(),
+            pending_touch_focus: None,
             zoom_pinch_output: None,
             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
             vertical_wheel_tracker: ScrollTracker::new(120),
@@ -8496,6 +8513,12 @@ impl Niri {
         }
     }
 
+    /// Whether three and four fingers on a touchscreen are our gestures rather than window input.
+    pub fn touchscreen_gestures_enabled(&self) -> bool {
+        self.touchscreen_gestures_override
+            .unwrap_or_else(|| !self.config.borrow().gestures.touchscreen_swipe.off)
+    }
+
     pub fn is_locked(&self) -> bool {
         match self.lock_state {
             LockState::Unlocked | LockState::WaitingForSurfaces { .. } => false,
@@ -8774,6 +8797,26 @@ impl Niri {
 
             constraint.activate();
         });
+    }
+
+    /// Focuses what the ongoing touch had landed on.
+    ///
+    /// The focus doesn't change right when the first finger lands: it could be the first finger of
+    /// a gesture, which must leave the focus alone.
+    pub fn apply_pending_touch_focus(&mut self) {
+        let Some(pending) = self.pending_touch_focus.take() else {
+            return;
+        };
+
+        if let Some(window) = &pending.window {
+            self.layout.activate_window(window);
+        } else if let Some(output) = &pending.output {
+            self.layout.focus_output(output);
+        }
+        self.focus_layer_surface_if_on_demand(pending.layer.filter(|layer| layer.alive()));
+
+        // FIXME: granular.
+        self.queue_redraw_all();
     }
 
     pub fn focus_layer_surface_if_on_demand(&mut self, surface: Option<LayerSurface>) {

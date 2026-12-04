@@ -326,6 +326,17 @@ impl XdgShellHandler for State {
             return;
         };
 
+        // A finger that is still down hasn't focused anything yet. If it opens a popup (a long
+        // press menu), then it's not going to be a gesture, and the popup needs the focus.
+        let from_touch = self
+            .niri
+            .seat
+            .get_touch()
+            .is_some_and(|touch| touch.has_grab(serial));
+        if from_touch {
+            self.niri.apply_pending_touch_focus();
+        }
+
         // We need to hand out the grab in a way consistent with what update_keyboard_focus()
         // thinks the current focus is, otherwise it will desync and cause weird issues with
         // keyboard focus being at the wrong place.

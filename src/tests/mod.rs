@@ -18,6 +18,7 @@ mod layer_shell;
 mod mirror_layout;
 mod remove_output;
 mod screencast_portal;
+mod touch_swipe;
 mod transactions;
 mod virtual_output;
 mod virtual_pointer;

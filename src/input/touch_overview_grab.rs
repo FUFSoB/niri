@@ -31,6 +31,8 @@ pub struct TouchOverviewGrab {
     workspace_matched_narrow: bool,
     window: Option<MappedId>,
     gesture: GestureState,
+    /// The touch was taken away from us, so it's not a tap.
+    cancelled: bool,
 
     // Accumulated and applied in frame().
     new_location: Point<f64, Logical>,
@@ -67,9 +69,14 @@ impl TouchOverviewGrab {
             workspace_matched_narrow,
             window,
             gesture: GestureState::Recognizing,
+            cancelled: false,
             new_location: location,
             event_timestamp: None,
         }
+    }
+
+    pub fn is_interactive_move(&self) -> bool {
+        matches!(self.gesture, GestureState::InteractiveMove)
     }
 
     fn on_frame(&mut self, data: &mut State) -> bool {
@@ -179,6 +186,7 @@ impl TouchOverviewGrab {
     fn on_ungrab(&mut self, state: &mut State) {
         let layout = &mut state.niri.layout;
         match self.gesture {
+            GestureState::Recognizing if self.cancelled => (),
             GestureState::Recognizing => {
                 // Tap to activate.
                 layout.focus_output(&self.output);
@@ -297,6 +305,7 @@ impl TouchGrab<State> for TouchOverviewGrab {
     }
 
     fn cancel(&mut self, data: &mut State, handle: &mut TouchInnerHandle<'_, State>) {
+        self.cancelled = true;
         handle.cancel(data);
         handle.unset_grab(self, data);
     }

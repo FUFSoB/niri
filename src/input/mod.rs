@@ -17,7 +17,7 @@ use smithay::backend::input::{
     InputEvent, InputTime, KeyState, KeyboardKeyEvent, Keycode, MouseButton, PointerAxisEvent,
     PointerButtonEvent, PointerMotionEvent, ProximityState, Switch, SwitchState, SwitchToggleEvent,
     TabletToolButtonEvent, TabletToolDescriptor, TabletToolEvent, TabletToolProximityEvent,
-    TabletToolTipEvent, TabletToolTipState, TouchEvent,
+    TabletToolTipEvent, TabletToolTipState, TouchEvent, TouchSlot,
 };
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::desktop::layer_map_for_output;
@@ -33,7 +33,7 @@ use smithay::input::tablet::tool::GrabStartData as TabletToolGrabStartData;
 use smithay::input::tablet::{TabletDescriptor, TabletSeatHandler, TabletSeatTrait};
 use smithay::input::touch::{
     DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, TouchDownGrab,
-    UpEvent,
+    TouchHandle, UpEvent,
 };
 use smithay::input::{tablet, SeatHandler};
 use smithay::output::Output;
@@ -47,6 +47,7 @@ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerCons
 use smithay::wayland::shell::wlr_layer::{self, Layer};
 use smithay::wayland::virtual_keyboard::VirtualKeyboardDevice;
 use touch_overview_grab::TouchOverviewGrab;
+use touch_swipe_grab::TouchSwipeGrab;
 
 use self::click_grab::ClickGrab;
 use self::mirror_click_grab::{MirrorClickGrab, MirrorTouchDownGrab};
@@ -62,7 +63,7 @@ use crate::dbus::freedesktop_a11y::KbMonBlock;
 use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, AddWindowTarget, HitType, LayoutElement as _};
-use crate::niri::{CastTarget, Niri, PointerVisibility, State};
+use crate::niri::{CastTarget, Niri, PendingTouchFocus, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
@@ -86,6 +87,7 @@ pub mod scroll_tracker;
 pub mod spatial_movement_grab;
 pub mod swipe_tracker;
 pub mod touch_overview_grab;
+pub mod touch_swipe_grab;
 
 use backend_ext::{NiriInputBackend as InputBackend, NiriInputDevice as _};
 
@@ -1686,6 +1688,8 @@ impl State {
             return;
         }
 
+        // The finger landed before the action, so it focuses before the action.
+        self.niri.apply_pending_touch_focus();
         if let Some(touch) = self.niri.seat.get_touch() {
             touch.cancel(self);
         }
@@ -1748,6 +1752,16 @@ impl State {
                         );
                     }
                 }
+            }
+            Action::ToggleTouchscreenGestures => {
+                let enabled = self.niri.touchscreen_gestures_enabled();
+                self.niri.touchscreen_gestures_override = Some(!enabled);
+            }
+            Action::EnableTouchscreenGestures => {
+                self.niri.touchscreen_gestures_override = Some(true);
+            }
+            Action::DisableTouchscreenGestures => {
+                self.niri.touchscreen_gestures_override = Some(false);
             }
             Action::Spawn(command) => {
                 let (token, _) = self.niri.activation_state.create_external_token(None);
@@ -5939,6 +5953,13 @@ impl State {
 
         let serial = SERIAL_COUNTER.next_serial();
 
+        // Must be before computing what's under the finger as it can unset the overview grab.
+        let gestures_enabled = self.niri.touchscreen_gestures_enabled() && !self.niri.is_locked();
+        if gestures_enabled {
+            self.maybe_start_touch_swipe(slot, pos, serial, evt.time());
+        }
+        self.niri.touch_points.insert(slot, pos);
+
         let under = self.niri.contents_under(pos);
 
         let mod_key = self.backend.mod_key(&self.niri.config.borrow());
@@ -6015,11 +6036,32 @@ impl State {
                     window,
                 );
                 handle.set_grab(self, grab, serial);
-            } else if let Some((window, _)) = under.window {
-                self.niri.layout.activate_window(&window);
+
+                // The grab activates the window or the workspace by itself.
+                self.niri.pending_touch_focus = Some(PendingTouchFocus {
+                    window: None,
+                    output: None,
+                    layer: under.layer,
+                });
+                if !gestures_enabled {
+                    self.niri.apply_pending_touch_focus();
+                }
+            } else {
+                let window = under.window.as_ref().map(|(window, _)| *window);
+                self.niri.pending_touch_focus = Some(PendingTouchFocus {
+                    window,
+                    output: under.output,
+                    layer: under.layer,
+                });
+
+                // This may be the first finger of a swipe, which shouldn't change the focus. So,
+                // when swipes are possible, wait until the finger lifts.
+                if !gestures_enabled || mod_down {
+                    self.niri.apply_pending_touch_focus();
+                }
 
                 // Check if we need to start a touch move grab.
-                if mod_down {
+                if let Some(window) = window.filter(|_| mod_down) {
                     let start_data = TouchGrabStartData {
                         focus: None,
                         slot,
@@ -6030,16 +6072,7 @@ impl State {
                         handle.set_grab(self, grab, serial);
                     }
                 }
-
-                // FIXME: granular.
-                self.niri.queue_redraw_all();
-            } else if let Some(output) = under.output {
-                self.niri.layout.focus_output(&output);
-
-                // FIXME: granular.
-                self.niri.queue_redraw_all();
             }
-            self.niri.focus_layer_surface_if_on_demand(under.layer);
         };
 
         let mirror_focus = under.window.as_ref().zip(under.surface.clone());
@@ -6093,11 +6126,88 @@ impl State {
         // We're using touch, hide the pointer.
         self.niri.pointer_visibility = PointerVisibility::Disabled;
     }
+    /// Whether more fingers can turn the ongoing touch into a swipe.
+    ///
+    /// This is so for plain touches, but not when moving or resizing a window, or during DnD.
+    fn touch_can_become_swipe(handle: &TouchHandle<State>) -> bool {
+        handle
+            .with_grab(|_, grab| {
+                let grab = grab.as_any();
+                grab.is::<TouchDownGrab<State>>()
+                    || grab.is::<MirrorTouchDownGrab>()
+                    || grab
+                        .downcast_ref::<TouchOverviewGrab>()
+                        .is_some_and(|grab| !grab.is_interactive_move())
+            })
+            .unwrap_or(true)
+    }
+
+    /// Starts a touchscreen swipe if the finger that is about to go down makes it one.
+    fn maybe_start_touch_swipe(
+        &mut self,
+        slot: TouchSlot,
+        pos: Point<f64, Logical>,
+        serial: Serial,
+        time: InputTime,
+    ) {
+        let mut points = self.niri.touch_points.clone();
+        points.remove(&slot);
+        if points.len() + 1 < touch_swipe_grab::MIN_FINGERS {
+            return;
+        }
+
+        if self.niri.screenshot_ui.is_open() || self.niri.window_mru_ui.is_open() {
+            return;
+        }
+
+        let handle = self.niri.seat.get_touch().unwrap();
+
+        if !Self::touch_can_become_swipe(&handle) {
+            return;
+        }
+
+        let Some((output, _)) = self.niri.output_under(pos) else {
+            return;
+        };
+        let output = output.clone();
+
+        // The focus stays where it was.
+        self.niri.pending_touch_focus = None;
+
+        // Take the touch points away from the clients. Smithay only cancels those that had events
+        // since the last frame, so make some.
+        for (&slot, &location) in &points {
+            let under = self.niri.contents_under(location);
+            handle.motion(
+                self,
+                under.surface,
+                &TouchMotionEvent {
+                    slot,
+                    location,
+                    time,
+                },
+            );
+        }
+        handle.cancel(self);
+
+        let start_data = TouchGrabStartData {
+            focus: None,
+            slot,
+            location: pos,
+        };
+        let grab = TouchSwipeGrab::new(start_data, output, points);
+        handle.set_grab(self, grab, serial);
+    }
+
     fn on_touch_up<I: InputBackend>(&mut self, evt: I::TouchUpEvent) {
         let Some(handle) = self.niri.seat.get_touch() else {
             return;
         };
         let slot = evt.slot();
+
+        self.niri.touch_points.remove(&slot);
+        // Focus before sending the up event, so that the client reacts to it already focused.
+        self.niri.apply_pending_touch_focus();
 
         if let Some(capture) = self.niri.screenshot_ui.pointer_up(Some(slot)) {
             if capture {
@@ -6127,6 +6237,10 @@ impl State {
         let pos = self.niri.unzoom_screen_pos(pos);
         let slot = evt.slot();
 
+        if let Some(point) = self.niri.touch_points.get_mut(&slot) {
+            *point = pos;
+        }
+
         if let Some(output) = self.niri.screenshot_ui.selection_output().cloned() {
             let geom = self.niri.global_space.output_geometry(&output).unwrap();
             let point = (pos - geom.loc.to_f64())
@@ -6148,6 +6262,12 @@ impl State {
             },
         );
 
+        // If the client started moving or resizing its window, or a DnD, then this touch is not
+        // going to become a swipe.
+        if self.niri.pending_touch_focus.is_some() && !Self::touch_can_become_swipe(&handle) {
+            self.niri.apply_pending_touch_focus();
+        }
+
         // Inform the layout of an ongoing DnD operation.
         let is_dnd_grab = handle
             .with_grab(|_, grab| Self::is_dnd_grab(grab.as_any()))
@@ -6166,6 +6286,9 @@ impl State {
         handle.frame(self);
     }
     fn on_touch_cancel<I: InputBackend>(&mut self, _evt: I::TouchCancelEvent) {
+        self.niri.touch_points.clear();
+        self.niri.pending_touch_focus = None;
+
         let Some(handle) = self.niri.seat.get_touch() else {
             return;
         };
@@ -6728,6 +6851,9 @@ fn allowed_when_locked(action: &Action) -> bool {
             | Action::SwitchLayout(_)
             | Action::ToggleKeyboardShortcutsInhibit
             | Action::ToggleTouchpad
+            | Action::ToggleTouchscreenGestures
+            | Action::EnableTouchscreenGestures
+            | Action::DisableTouchscreenGestures
     )
 }
 
@@ -6773,6 +6899,9 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::PowerOffMonitors
             | Action::PowerOnMonitors
             | Action::ToggleTouchpad
+            | Action::ToggleTouchscreenGestures
+            | Action::EnableTouchscreenGestures
+            | Action::DisableTouchscreenGestures
             // Intended for binds such as volume up/down, lock the screen, etc.
             | Action::Spawn(_)
             | Action::SpawnSh(_)
