@@ -528,3 +528,97 @@ fn declared_virtual_outputs_follow_config() {
     assert!(output_named(&mut f, "virt-b").is_none());
     assert!(!has_ipc_output(&mut f, "virt-b"));
 }
+
+/// A layer surface lives on one output only. Clients such as vicinae (Qt) keep their wl_surface
+/// while hidden and show it again on another output; the primary scanout output it had on a
+/// physical output is then stale, as virtual outputs never update it. Frame callbacks must not
+/// depend on it, or the surface only gets the fallback timer's, once a second.
+#[test]
+fn layer_surface_moved_to_virtual_output_gets_frame_callbacks() {
+    use smithay::backend::renderer::element::{
+        Id, PrimaryScanoutOutput, RenderElementPresentationState, RenderElementState,
+        RenderElementStates,
+    };
+    use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+    use smithay::wayland::shell::wlr_layer::Layer as ServerLayer;
+
+    use crate::tests::client::LayerConfigureProps;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    create_virtual(&mut f, "virt").unwrap();
+    let physical = output_named(&mut f, "headless-1").unwrap();
+    let virt = output_named(&mut f, "virt").unwrap();
+
+    let id = f.add_client();
+    f.roundtrip(id);
+    let wl_virt = f.client(id).output("virt");
+    let layer = f
+        .client(id)
+        .create_layer(Some(&wl_virt), Layer::Overlay, "launcher");
+    let client_surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        size: Some((300, 200)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+    let layer = f.client(id).layer(&client_surface);
+    layer.attach_new_buffer();
+    layer.set_size(300, 200);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let server_surface = {
+        let map = smithay::desktop::layer_map_for_output(&virt);
+        let layer = map
+            .layers()
+            .find(|l| l.layer() == ServerLayer::Overlay)
+            .unwrap();
+        layer.wl_surface().clone()
+    };
+
+    // As if it had last been shown on the physical output.
+    with_states(&server_surface, |states| {
+        let id = Id::from_wayland_resource(&server_surface);
+        let mut rendered = RenderElementStates::default();
+        rendered.states.insert(
+            id.clone(),
+            RenderElementState {
+                visible_area: 1,
+                presentation_state: RenderElementPresentationState::Rendering { reason: None },
+                needs_capture: false,
+            },
+        );
+        states
+            .data_map
+            .get_or_insert_threadsafe(std::sync::Mutex::<PrimaryScanoutOutput>::default)
+            .lock()
+            .unwrap()
+            .update_from_render_element_states(id, &physical, None, &rendered, |_, _, o, _| o);
+    });
+
+    let queued = |surface: &ServerSurface| {
+        with_states(surface, |states| {
+            states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .current()
+                .frame_callbacks
+                .len()
+        })
+    };
+    stop_estimated_vblank_timer(&mut f, &virt);
+    {
+        let client = f.client(id);
+        client_surface.frame(&client.qh, Arc::new(SyncData::default()));
+        client_surface.commit();
+        client.connection.flush().unwrap();
+    }
+    f.state.server.dispatch_without_refresh();
+    assert_eq!(queued(&server_surface), 1);
+
+    advance_frame_callback_sequence(&mut f, &virt);
+    f.niri().send_frame_callbacks_for_virtual_output(&virt);
+    assert_eq!(queued(&server_surface), 0);
+}

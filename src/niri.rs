@@ -7066,15 +7066,11 @@ impl Niri {
             );
         }
 
+        // Layer surfaces and the lock surface belong to this output alone. Their primary scanout
+        // output is not looked at: virtual outputs never update it, so it may still name the
+        // output a surface was last shown on (Qt keeps a hidden launcher's wl_surface and shows
+        // it again elsewhere), and the surface would get only the fallback timer's callbacks.
         for surface in layer_map_for_output(output).layers() {
-            let owner_output = with_states(surface.wl_surface(), |states| {
-                surface_primary_scanout_output(surface.wl_surface(), states)
-            })
-            .or_else(|| Some(output.clone()));
-            if owner_output.as_ref() != Some(output) {
-                continue;
-            }
-
             surface.send_frame(
                 output,
                 frame_callback_time,
@@ -7084,19 +7080,13 @@ impl Niri {
         }
 
         if let Some(surface) = &self.output_state[output].lock_surface {
-            let owner_output = with_states(surface.wl_surface(), |states| {
-                surface_primary_scanout_output(surface.wl_surface(), states)
-            })
-            .or_else(|| Some(output.clone()));
-            if owner_output.as_ref() == Some(output) {
-                send_frames_surface_tree(
-                    surface.wl_surface(),
-                    output,
-                    frame_callback_time,
-                    FRAME_CALLBACK_THROTTLE,
-                    should_send_on_owner,
-                );
-            }
+            send_frames_surface_tree(
+                surface.wl_surface(),
+                output,
+                frame_callback_time,
+                FRAME_CALLBACK_THROTTLE,
+                should_send_on_owner,
+            );
         }
 
         if let Some(surface) = self.dnd_icon.as_ref().map(|icon| &icon.surface) {
