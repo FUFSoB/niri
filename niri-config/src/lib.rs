@@ -94,6 +94,7 @@ pub struct Config {
     pub workspaces: Vec<Workspace>,
     pub recent_windows: RecentWindows,
     pub zoom: Zoom,
+    pub screen_capture: ScreenCapture,
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +208,7 @@ where
                 "gestures" => m_merge!(gestures),
                 "overview" => m_merge!(overview),
                 "zoom" => m_merge!(zoom),
+                "screen-capture" => m_merge!(screen_capture),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
                 "debug" => m_merge!(debug),
@@ -746,6 +748,25 @@ mod tests {
         Config::parse_mem(text)
             .map_err(miette::Report::new)
             .unwrap()
+    }
+
+    #[test]
+    fn parse_screen_capture_trusted_units() {
+        let config = do_parse(
+            r#"
+            screen-capture {
+                trusted-unit "sunshine.service"
+                trusted-unit "obs.service"
+                trusted-unit "sunshine.service"
+            }
+            "#,
+        );
+        assert_eq!(
+            config.screen_capture.trusted_units,
+            ["sunshine.service", "obs.service"]
+        );
+
+        assert!(do_parse("").screen_capture.trusted_units.is_empty());
     }
 
     #[test]
@@ -3159,6 +3180,9 @@ mod tests {
                 increment_type: Linear,
                 pinch_sensitivity: 1.0,
                 max_zoom: 10.0,
+            },
+            screen_capture: ScreenCapture {
+                trusted_units: [],
             },
         }
         "#);

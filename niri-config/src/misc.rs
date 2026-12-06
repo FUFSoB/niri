@@ -190,6 +190,32 @@ impl MergeWith<ClipboardPart> for Clipboard {
     }
 }
 
+/// Settings for capturing the screen.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ScreenCapture {
+    /// Systemd units whose clients capture the screen as it is shown, without block-out.
+    ///
+    /// A client belongs to a unit when its process's cgroup path contains the unit's name, e.g.
+    /// `sunshine.service`.
+    pub trusted_units: Vec<String>,
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq, Eq)]
+pub struct ScreenCapturePart {
+    #[knuffel(children(name = "trusted-unit"), unwrap(argument))]
+    pub trusted_units: Vec<String>,
+}
+
+impl MergeWith<ScreenCapturePart> for ScreenCapture {
+    fn merge_with(&mut self, part: &ScreenCapturePart) {
+        for unit in &part.trusted_units {
+            if !self.trusted_units.contains(unit) {
+                self.trusted_units.push(unit.clone());
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Overview {
     pub zoom: f64,

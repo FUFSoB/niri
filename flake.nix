@@ -29,6 +29,10 @@
           pr = null;
         }
         {
+          name = "trusted-screen-capture";
+          pr = null;
+        }
+        {
           name = "free-windows-pane";
           pr = null;
         }

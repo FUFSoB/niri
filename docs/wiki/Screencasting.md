@@ -63,6 +63,21 @@ You can also toggle block-out at runtime:
 - `niri msg action toggle-block-out` disables or re-enables all block-out rendering globally.
 - `niri msg block-out-state` shows whether block-out is globally enabled and which windows or layer-shell surfaces are currently blocked out.
 
+<sup>Since: own-patches</sup>
+
+A screen capture client you trust, such as a remote desktop host streaming to your own devices, can see the windows blocked out from `"screen-capture"`.
+Name its systemd unit:
+
+```kdl
+screen-capture {
+    trusted-unit "sunshine.service"
+}
+```
+
+niri reads the cgroup of the client's process (from its Wayland socket) when it starts capturing; a client in that unit, or in a cgroup below it, gets output captures (wlr-screencopy and ext-image-copy-capture of an output) without block-out.
+Everything the unit starts is trusted along with it.
+Other clients, PipeWire screencasts and window casts are blocked out as before.
+
 Check [the corresponding wiki section](./Configuration:-Window-Rules.md#block-out-from) for more details and examples.
 
 ### Dynamic screencast target

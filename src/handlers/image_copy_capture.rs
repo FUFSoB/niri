@@ -27,7 +27,7 @@ use wayland_backend::server::Credentials;
 
 use crate::niri::{Niri, State};
 use crate::render_helpers::CaptureBuffer;
-use crate::utils::{get_credentials_for_client, CastSessionId, CastStreamId};
+use crate::utils::{cgroup_of_pid, get_credentials_for_client, CastSessionId, CastStreamId};
 use crate::window::mapped::{Mapped, MappedId};
 
 /// Output capture session.
@@ -42,6 +42,8 @@ pub struct ImageCopySession {
     pub stream_id: CastStreamId,
     /// Credentials of the capturing client, if known.
     pub credentials: Option<Credentials>,
+    /// Cgroup path of the capturing client's process, if known.
+    pub cgroup: Option<String>,
     /// Number of frames requested so far (saturating).
     ///
     /// The session is reported as a cast only from the second frame, so that
@@ -338,6 +340,7 @@ impl ImageCopyCaptureHandler for State {
             pending_frame: None,
             session_id,
             stream_id: CastStreamId::next(),
+            cgroup: credentials.and_then(|c| cgroup_of_pid(c.pid)),
             credentials,
             frames_requested: 0,
         });

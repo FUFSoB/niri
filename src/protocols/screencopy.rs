@@ -24,7 +24,9 @@ use zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
 use crate::protocols::EmptyData;
 use crate::render_helpers::CaptureBuffer;
-use crate::utils::{get_credentials_for_client, get_monotonic_time, CastSessionId, CastStreamId};
+use crate::utils::{
+    cgroup_of_pid, get_credentials_for_client, get_monotonic_time, CastSessionId, CastStreamId,
+};
 
 const VERSION: u32 = 3;
 
@@ -42,6 +44,8 @@ const CAST_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct ScreencopyQueue {
     /// Credentials of this wlr-screencopy client, if known.
     credentials: Option<Credentials>,
+    /// Cgroup path of the client's process, if known.
+    cgroup: Option<String>,
     damage_tracker: OutputDamageTracker,
     /// Frames waiting for the client to call copy or destroy.
     pending_frames: HashSet<ZwlrScreencopyFrameV1>,
@@ -97,6 +101,7 @@ impl ScreencopyQueue {
             pending_frames: HashSet::new(),
             screencopies: Vec::new(),
             cast: None,
+            cgroup: credentials.and_then(|c| cgroup_of_pid(c.pid)),
             credentials,
         }
     }
@@ -112,6 +117,10 @@ impl ScreencopyQueue {
 
     pub fn credentials(&self) -> Option<Credentials> {
         self.credentials
+    }
+
+    pub fn cgroup(&self) -> Option<&str> {
+        self.cgroup.as_deref()
     }
 
     pub fn split(&mut self) -> (&mut OutputDamageTracker, Option<&Screencopy>) {
@@ -246,6 +255,10 @@ impl ScreencopyManagerState {
     ) -> Option<&mut OutputDamageTracker> {
         let queue = self.queues.get_mut(manager)?;
         Some(&mut queue.damage_tracker)
+    }
+
+    pub fn cgroup(&self, manager: &ZwlrScreencopyManagerV1) -> Option<&str> {
+        self.queues.get(manager)?.cgroup()
     }
 
     pub fn remove_output(&mut self, output: &Output) {

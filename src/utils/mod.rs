@@ -498,6 +498,24 @@ pub fn get_credentials_for_client(dh: &DisplayHandle, client: &Client) -> Option
     client.get_credentials(dh).ok()
 }
 
+/// Reads the cgroup v2 path of a process, e.g. `/user.slice/.../app.slice/sunshine.service`.
+pub fn cgroup_of_pid(pid: i32) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .map(str::to_owned)
+}
+
+/// Whether a cgroup path lies inside one of the systemd units (by name, e.g. `foo.service`).
+pub fn cgroup_in_units(cgroup: Option<&str>, units: &[String]) -> bool {
+    let Some(cgroup) = cgroup else {
+        return false;
+    };
+    cgroup
+        .split('/')
+        .any(|part| units.iter().any(|unit| unit == part))
+}
+
 pub fn ensure_min_max_size(mut x: i32, min_size: i32, max_size: i32) -> i32 {
     if max_size > 0 {
         x = min(x, max_size);
@@ -610,6 +628,37 @@ pub fn cause_panic() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cgroup_in_units_matches_whole_unit_names() {
+        let units = vec![String::from("sunshine.service")];
+        let sunshine = "/user.slice/user-1000.slice/user@1000.service/app.slice/sunshine.service";
+        assert!(cgroup_in_units(Some(sunshine), &units));
+        // A child cgroup of the unit (Delegate=yes) is still the unit.
+        assert!(cgroup_in_units(
+            Some(&format!("{sunshine}/payload")),
+            &units
+        ));
+
+        let other = "/user.slice/user-1000.slice/user@1000.service/app.slice/not-sunshine.service";
+        assert!(!cgroup_in_units(Some(other), &units));
+        let app =
+            "/user.slice/user-1000.slice/user@1000.service/app.slice/app-sunshine.service-1.scope";
+        assert!(!cgroup_in_units(Some(app), &units));
+        assert!(!cgroup_in_units(None, &units));
+        assert!(!cgroup_in_units(Some(sunshine), &[]));
+    }
+
+    #[test]
+    fn cgroup_of_pid_reads_own_cgroup() {
+        // cgroup v2 only; skip where /proc has no unified line.
+        let Ok(text) = std::fs::read_to_string("/proc/self/cgroup") else {
+            return;
+        };
+        let expected = text.lines().find_map(|l| l.strip_prefix("0::"));
+        let pid = i32::try_from(std::process::id()).unwrap();
+        assert_eq!(cgroup_of_pid(pid).as_deref(), expected);
+    }
 
     #[test]
     fn test_clamp_preferring_top_left() {

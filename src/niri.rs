@@ -197,8 +197,8 @@ use crate::utils::vblank_throttle::VBlankThrottle;
 use crate::utils::watcher::Watcher;
 use crate::utils::xwayland::satellite::Satellite;
 use crate::utils::{
-    center, center_f64, get_monotonic_time, ipc_transform_to_smithay, is_mapped, logical_output,
-    make_screenshot_path, output_matches_name, output_size, panel_orientation,
+    center, center_f64, cgroup_in_units, get_monotonic_time, ipc_transform_to_smithay, is_mapped,
+    logical_output, make_screenshot_path, output_matches_name, output_size, panel_orientation,
     send_scale_transform, winit_scale, with_toplevel_role, write_png_rgba8, xwayland,
 };
 use crate::window::mapped::{MappedId, WindowCastRenderElements};
@@ -7326,6 +7326,12 @@ impl Niri {
         feedback
     }
 
+    /// Whether a capture client with this cgroup sees windows blocked out from screen capture
+    /// (the `screen-capture { trusted-unit }` config).
+    fn is_trusted_capture(&self, cgroup: Option<&str>) -> bool {
+        cgroup_in_units(cgroup, &self.config.borrow().screen_capture.trusted_units)
+    }
+
     pub fn render_for_screencopy_with_damage(
         &mut self,
         renderer: &mut GlesRenderer,
@@ -7336,13 +7342,14 @@ impl Niri {
         let mut screencopy_state = mem::take(&mut self.screencopy_state);
 
         screencopy_state.with_queues_mut(|queue| {
+            let trusted = self.is_trusted_capture(queue.cgroup());
             let (damage_tracker, screencopy) = queue.split();
             if let Some(screencopy) = screencopy {
                 if screencopy.output() == output {
                     let ctx = RenderCtx {
                         renderer,
                         target: RenderTarget::ScreenCapture,
-                        block_out_enabled: self.block_out_enabled,
+                        block_out_enabled: self.block_out_enabled && !trusted,
                         xray: None,
                     };
                     let offset = screencopy.region_loc().upscale(-1);
@@ -7417,10 +7424,11 @@ impl Niri {
 
         self.update_render_elements(Some(output));
 
+        let trusted = self.is_trusted_capture(self.screencopy_state.cgroup(manager));
         let ctx = RenderCtx {
             renderer,
             target: RenderTarget::ScreenCapture,
-            block_out_enabled: self.block_out_enabled,
+            block_out_enabled: self.block_out_enabled && !trusted,
             xray: None,
         };
         let offset = screencopy.region_loc().upscale(-1);
@@ -7513,9 +7521,9 @@ impl Niri {
         let transform = output.current_transform();
 
         // Sessions with a single output only differ by whether they capture the
-        // cursor, so at most two renders are needed regardless of how many
-        // clients are capturing.
-        let mut cached_elements: [Option<Vec<_>>; 2] = [None, None];
+        // cursor and whether they are trusted to see block-out windows, so at most
+        // four renders are needed regardless of how many clients are capturing.
+        let mut cached_elements: [Option<Vec<_>>; 4] = [None, None, None, None];
 
         let mut sessions = mem::take(&mut self.image_copy_sessions);
         for s in &mut sessions {
@@ -7535,12 +7543,13 @@ impl Niri {
             reset_damage_tracker_if_changed(&mut s.damage_tracker, size, scale, transform);
 
             let draw_cursor = s.session.draw_cursor();
-            let cached = &mut cached_elements[usize::from(draw_cursor)];
+            let trusted = self.is_trusted_capture(s.cgroup.as_deref());
+            let cached = &mut cached_elements[usize::from(draw_cursor) + 2 * usize::from(trusted)];
             let elements = cached.get_or_insert_with(|| {
                 let ctx = RenderCtx {
                     renderer: &mut *renderer,
                     target: RenderTarget::ScreenCapture,
-                    block_out_enabled: self.block_out_enabled,
+                    block_out_enabled: self.block_out_enabled && !trusted,
                     xray: None,
                 };
                 let mut elements = Vec::new();
