@@ -43,6 +43,8 @@ pub struct WindowRule {
     pub open_focused: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub on_xdg_activate: Option<OnXdgActivate>,
+    #[knuffel(child, unwrap(argument))]
+    pub grab_mouse_when_focused: Option<bool>,
 
     // Rules applied dynamically.
     #[knuffel(child, unwrap(argument))]
@@ -96,6 +98,8 @@ pub struct WindowRule {
     pub force_render: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub force_render_fps: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub offscreen_fps: Option<FloatOrInt<0, 30>>,
     #[knuffel(child, default)]
     pub background_effect: BackgroundEffectRule,
     #[knuffel(child, default)]

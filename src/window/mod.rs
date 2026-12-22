@@ -81,6 +81,9 @@ pub struct ResolvedWindowRules {
     /// What to do on xdg-activation requests.
     pub on_xdg_activate: Option<OnXdgActivate>,
 
+    /// Whether to lock the mouse inside this window while it is focused.
+    pub grab_mouse_when_focused: Option<bool>,
+
     /// Extra bound on the minimum window width.
     pub min_width: Option<u16>,
     /// Extra bound on the minimum window height.
@@ -150,6 +153,8 @@ pub struct ResolvedWindowRules {
 
     /// force render fps limit for this window.
     pub force_render_fps: Option<u16>,
+    /// Keep sending frame callbacks at this FPS even when this window is invisible.
+    pub offscreen_fps: f64,
 
     /// Background effect configuration.
     pub background_effect: BackgroundEffect,
@@ -303,6 +308,10 @@ impl ResolvedWindowRules {
                     resolved.on_xdg_activate = Some(x);
                 }
 
+                if let Some(x) = rule.grab_mouse_when_focused {
+                    resolved.grab_mouse_when_focused = Some(x);
+                }
+
                 if let Some(x) = rule.min_width {
                     resolved.min_width = Some(x);
                 }
@@ -359,6 +368,9 @@ impl ResolvedWindowRules {
                 }
                 if let Some(x) = rule.tiled_state {
                     resolved.tiled_state = Some(x);
+                }
+                if let Some(x) = rule.offscreen_fps {
+                    resolved.offscreen_fps = x.0;
                 }
 
                 if let Some(x) = rule.force_render {

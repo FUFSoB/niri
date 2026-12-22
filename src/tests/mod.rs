@@ -16,6 +16,7 @@ mod fullscreen;
 mod keyboard_focus;
 mod layer_shell;
 mod mirror_layout;
+mod pointer_warping;
 mod remove_output;
 mod screencast_portal;
 mod touch_swipe;

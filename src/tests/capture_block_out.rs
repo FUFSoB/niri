@@ -1521,7 +1521,9 @@ fn focus_follows_mouse_switches_from_zoomed_mirror_to_source_window() {
     let pointer = f.niri().seat.get_pointer().unwrap();
     pointer.set_location(old_point);
     f.niri().pointer_contents = old_focus.clone();
-    f.niri().handle_focus_follows_mouse(&new_focus);
+    let prev_location = f.niri().seat.get_pointer().unwrap().current_location();
+    f.niri()
+        .handle_focus_follows_mouse(prev_location, &new_focus);
 
     assert_eq!(
         f.niri().layout.focus().map(|mapped| mapped.id()),
@@ -2752,7 +2754,9 @@ fn focus_follows_mouse_ignores_window_moved_under_stationary_pointer() {
     let pointer = f.niri().seat.get_pointer().unwrap();
     pointer.set_location(mirror_point);
     f.niri().pointer_contents = old_focus;
-    f.niri().handle_focus_follows_mouse(&new_focus);
+    let prev_location = f.niri().seat.get_pointer().unwrap().current_location();
+    f.niri()
+        .handle_focus_follows_mouse(prev_location, &new_focus);
 
     assert_eq!(
         f.niri().layout.focus().map(|mapped| mapped.id()),

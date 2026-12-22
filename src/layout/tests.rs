@@ -570,6 +570,22 @@ enum Op {
         #[proptest(strategy = "0..=4usize")]
         workspace_idx: usize,
     },
+    MoveWindowToNewWorkspace {
+        #[proptest(strategy = "proptest::option::of(1..=5usize)")]
+        ws_name: Option<usize>,
+        #[proptest(strategy = "proptest::option::of(0..=4usize)")]
+        ws_idx: Option<usize>,
+        below: bool,
+        focus: bool,
+    },
+    MoveColumnToNewWorkspace {
+        #[proptest(strategy = "proptest::option::of(1..=5usize)")]
+        ws_name: Option<usize>,
+        #[proptest(strategy = "proptest::option::of(0..=4usize)")]
+        ws_idx: Option<usize>,
+        below: bool,
+        focus: bool,
+    },
     MoveColumnToWorkspaceDown(bool),
     MoveColumnToWorkspaceUp(bool),
     MoveColumnToWorkspace(#[proptest(strategy = "0..=4usize")] usize, bool),
@@ -1286,13 +1302,13 @@ impl Op {
                 layout.center_window(id.as_ref());
             }
             Op::CenterVisibleColumns => layout.center_visible_columns(),
-            Op::FocusWorkspaceDown => layout.switch_workspace_down(),
-            Op::FocusWorkspaceUp => layout.switch_workspace_up(),
-            Op::FocusWorkspace(idx) => layout.switch_workspace(idx),
+            Op::FocusWorkspaceDown => layout.switch_workspace_down(true),
+            Op::FocusWorkspaceUp => layout.switch_workspace_up(true),
+            Op::FocusWorkspace(idx) => layout.switch_workspace(idx, true),
             Op::FocusWorkspaceAutoBackAndForth(idx) => {
-                layout.switch_workspace_auto_back_and_forth(idx)
+                layout.switch_workspace_auto_back_and_forth(idx, true)
             }
-            Op::FocusWorkspacePrevious => layout.switch_workspace_previous(),
+            Op::FocusWorkspacePrevious => layout.switch_workspace_previous(true),
             Op::MoveWindowToWorkspaceDown(focus) => layout.move_to_workspace_down(focus),
             Op::MoveWindowToWorkspaceUp(focus) => layout.move_to_workspace_up(focus),
             Op::MoveWindowToWorkspace {
@@ -1301,6 +1317,28 @@ impl Op {
             } => {
                 let window_id = window_id.filter(|id| layout.has_window(id));
                 layout.move_to_workspace(window_id.as_ref(), workspace_idx, ActivateWindow::Smart);
+            }
+            Op::MoveWindowToNewWorkspace {
+                ws_name,
+                ws_idx,
+                below,
+                focus,
+            } => {
+                let Some(reference) = new_workspace_reference(layout, ws_name, ws_idx) else {
+                    return;
+                };
+                layout.move_to_new_workspace(reference, below, focus);
+            }
+            Op::MoveColumnToNewWorkspace {
+                ws_name,
+                ws_idx,
+                below,
+                focus,
+            } => {
+                let Some(reference) = new_workspace_reference(layout, ws_name, ws_idx) else {
+                    return;
+                };
+                layout.move_column_to_new_workspace(reference, below, focus);
             }
             Op::MoveColumnToWorkspaceDown(focus) => layout.move_column_to_workspace_down(focus),
             Op::MoveColumnToWorkspaceUp(focus) => layout.move_column_to_workspace_up(focus),
@@ -1761,6 +1799,25 @@ impl Op {
 }
 
 #[track_caller]
+/// Resolves the reference of the move-*-to-new-workspace ops, or returns `None` if it doesn't match
+/// any workspace.
+fn new_workspace_reference(
+    layout: &Layout<TestWindow>,
+    ws_name: Option<usize>,
+    ws_idx: Option<usize>,
+) -> Option<Option<(Option<Output>, usize)>> {
+    let Some(ws_name) = ws_name else {
+        return Some(ws_idx.map(|idx| (None, idx)));
+    };
+
+    let name = format!("ws{ws_name}");
+    let reference = layout.monitors().find_map(|mon| {
+        let idx = mon.find_named_workspace_index(&name)?;
+        Some((Some(mon.output().clone()), idx))
+    })?;
+    Some(Some(reference))
+}
+
 fn check_ops_on_layout(layout: &mut Layout<TestWindow>, ops: impl IntoIterator<Item = Op>) {
     for op in ops {
         op.apply(layout);
@@ -1977,7 +2034,7 @@ fn toggle_sticky_restores_window_to_original_workspace() {
     layout.verify_invariants();
     assert!(layout.is_sticky_window(&1));
 
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     layout.verify_invariants();
     assert_ne!(layout.active_workspace().unwrap().id(), original_ws_id);
 
@@ -2392,6 +2449,50 @@ fn sticky_window_keeps_output() {
 }
 
 #[test]
+fn move_sticky_to_new_workspace_on_same_output_does_nothing() {
+    let ops = [
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::ToggleWindowSticky { id: Some(2) },
+        Op::FocusWindow(2),
+    ];
+
+    let mut layout = check_ops(ops);
+    let monitor = layout.active_monitor_ref().unwrap();
+    assert!(monitor.sticky_is_active());
+    let count = monitor.workspaces.len();
+
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::MoveWindowToNewWorkspace {
+                ws_name: None,
+                ws_idx: None,
+                below: false,
+                focus: true,
+            },
+            Op::MoveColumnToNewWorkspace {
+                ws_name: None,
+                ws_idx: None,
+                below: false,
+                focus: true,
+            },
+        ],
+    );
+
+    // No stray empty workspace was added, and the window under the sticky one didn't move.
+    let monitor = layout.active_monitor_ref().unwrap();
+    assert_eq!(monitor.workspaces.len(), count);
+    assert!(monitor.active_workspace_ref().has_window(&1));
+    assert!(layout.is_sticky_window(&2));
+}
+
+#[test]
 fn sticky_survives_losing_all_outputs() {
     let ops = [
         Op::AddOutput(1),
@@ -2585,6 +2686,36 @@ fn operations_dont_panic() {
             window_id: None,
             workspace_idx: 2,
         },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: true,
+            focus: true,
+        },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: false,
+            focus: true,
+        },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: Some(0),
+            below: false,
+            focus: false,
+        },
+        Op::MoveColumnToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: true,
+            focus: true,
+        },
+        Op::MoveColumnToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: false,
+            focus: false,
+        },
         Op::MoveColumnToWorkspaceDown(true),
         Op::MoveColumnToWorkspaceUp(true),
         Op::MoveColumnToWorkspace(1, true),
@@ -2763,6 +2894,36 @@ fn operations_from_starting_state_dont_panic() {
         Op::MoveWindowToWorkspace {
             window_id: None,
             workspace_idx: 3,
+        },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: true,
+            focus: true,
+        },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: false,
+            focus: true,
+        },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: Some(0),
+            below: false,
+            focus: false,
+        },
+        Op::MoveColumnToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: true,
+            focus: true,
+        },
+        Op::MoveColumnToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: false,
+            focus: false,
         },
         Op::MoveColumnToWorkspaceDown(true),
         Op::MoveColumnToWorkspaceUp(true),
@@ -3125,6 +3286,188 @@ fn move_workspace_to_output() {
     assert_eq!(monitors[1].active_workspace_idx, 0);
     assert_eq!(monitors[1].workspaces.len(), 2);
     assert!(monitors[1].workspaces[0].has_windows());
+}
+
+fn ws_window_ids(mon: &Monitor<TestWindow>) -> Vec<Vec<usize>> {
+    mon.workspaces
+        .iter()
+        .map(|ws| ws.windows().map(|win| *win.id()).collect())
+        .collect()
+}
+
+// Leaves workspaces [[1, 2], [3], []] with window 2 focused.
+fn set_up_for_new_workspace() -> Vec<Op> {
+    vec![
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+        Op::MoveWindowToWorkspaceDown(false),
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+    ]
+}
+
+#[test]
+fn move_window_to_new_workspace_below_and_above() {
+    for (below, focus, expected, active) in [
+        (true, true, [[1], [2], [3]], 1),
+        (true, false, [[1], [2], [3]], 0),
+        (false, true, [[2], [1], [3]], 0),
+        (false, false, [[2], [1], [3]], 1),
+    ] {
+        let mut ops = set_up_for_new_workspace();
+        ops.push(Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below,
+            focus,
+        });
+        ops.push(Op::CompleteAnimations);
+        let layout = check_ops(ops);
+
+        let mon = layout.active_monitor_ref().unwrap();
+        let expected = expected.map(Vec::from).into_iter().chain([vec![]]);
+        assert_eq!(ws_window_ids(mon), Vec::from_iter(expected));
+        assert_eq!(mon.active_workspace_idx, active);
+        if focus {
+            assert_eq!(layout.focus().unwrap().id(), &2);
+        }
+    }
+}
+
+#[test]
+fn move_window_to_new_workspace_below_reference() {
+    let mut ops = set_up_for_new_workspace();
+    ops.push(Op::MoveWindowToNewWorkspace {
+        ws_name: None,
+        ws_idx: Some(1),
+        below: true,
+        focus: true,
+    });
+    let layout = check_ops(ops);
+
+    let mon = layout.active_monitor_ref().unwrap();
+    assert_eq!(ws_window_ids(mon), [vec![1], vec![3], vec![2], vec![]]);
+    assert_eq!(mon.active_workspace_idx, 2);
+}
+
+#[test]
+fn move_window_to_new_workspace_on_other_output() {
+    let ops = [
+        Op::AddOutput(1),
+        Op::AddOutput(2),
+        Op::FocusOutput(2),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::SetWorkspaceName {
+            new_ws_name: 1,
+            ws_name: None,
+        },
+        Op::FocusOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::MoveWindowToNewWorkspace {
+            ws_name: Some(1),
+            ws_idx: None,
+            below: false,
+            focus: true,
+        },
+        Op::CompleteAnimations,
+    ];
+    let layout = check_ops(ops);
+
+    let mon = layout.active_monitor_ref().unwrap();
+    assert_eq!(mon.output_name(), "output2");
+    assert_eq!(ws_window_ids(mon), [vec![2], vec![1], vec![]]);
+    assert_eq!(mon.active_workspace_idx, 0);
+    assert_eq!(mon.workspaces[1].name(), Some(&String::from("ws1")));
+}
+
+#[test]
+fn move_window_to_new_workspace_with_empty_workspace_above_first() {
+    let options = Options {
+        layout: niri_config::Layout {
+            empty_workspace_above_first: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    // Above the first workspace, and above the top empty workspace which gets reused.
+    for ws_idx in [None, Some(0)] {
+        let ops = [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::MoveWindowToNewWorkspace {
+                ws_name: None,
+                ws_idx,
+                below: false,
+                focus: true,
+            },
+            Op::CompleteAnimations,
+        ];
+        let layout = check_ops_with_options(options.clone(), ops);
+
+        let mon = layout.active_monitor_ref().unwrap();
+        assert_eq!(ws_window_ids(mon), [vec![], vec![2], vec![1], vec![]]);
+        assert_eq!(mon.active_workspace_idx, 1);
+    }
+}
+
+#[test]
+fn move_column_to_new_workspace_below_and_above() {
+    for (below, focus, expected, active) in [
+        (true, true, [vec![1], vec![2, 3]], 1),
+        (true, false, [vec![1], vec![2, 3]], 0),
+        (false, true, [vec![2, 3], vec![1]], 0),
+        (false, false, [vec![2, 3], vec![1]], 1),
+    ] {
+        // Window 1 in its own column, windows 2 and 3 in one column, window 3 focused.
+        let ops = [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(3),
+            },
+            Op::ConsumeOrExpelWindowLeft { id: None },
+            Op::MoveColumnToNewWorkspace {
+                ws_name: None,
+                ws_idx: None,
+                below,
+                focus,
+            },
+            Op::CompleteAnimations,
+        ];
+        let layout = check_ops(ops);
+
+        let mon = layout.active_monitor_ref().unwrap();
+        let expected = expected.into_iter().chain([vec![]]);
+        assert_eq!(ws_window_ids(mon), Vec::from_iter(expected));
+        assert_eq!(mon.active_workspace_idx, active);
+
+        let column_ws = if below { 1 } else { 0 };
+        assert_eq!(mon.workspaces[column_ws].scrolling().columns().count(), 1);
+        if focus {
+            assert_eq!(layout.focus().unwrap().id(), &3);
+        }
+    }
 }
 
 #[test]

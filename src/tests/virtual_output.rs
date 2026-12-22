@@ -622,3 +622,32 @@ fn layer_surface_moved_to_virtual_output_gets_frame_callbacks() {
     f.niri().send_frame_callbacks_for_virtual_output(&virt);
     assert_eq!(queued(&server_surface), 0);
 }
+
+#[test]
+fn windows_on_virtual_outputs_are_not_suspended() {
+    let mut f = Fixture::new();
+    create_virtual(&mut f, "virt").unwrap();
+    let (client_id, _surface, source_id) = create_window(&mut f, "source", (40, 30));
+    let mirror_id = create_window_mirror_for(&mut f, source_id);
+
+    // Virtual outputs don't update the primary scanout output and stay on when the monitors are
+    // powered off, so neither makes their windows invisible.
+    for monitors_active in [true, false] {
+        f.niri().monitors_active = monitors_active;
+        f.niri_state().refresh_and_flush_clients();
+        f.double_roundtrip(client_id);
+
+        for id in [source_id, mirror_id] {
+            let (_, mapped) = f
+                .niri()
+                .layout
+                .windows()
+                .find(|(_, mapped)| mapped.id() == id)
+                .unwrap();
+            assert!(
+                mapped.is_marked_visible(),
+                "monitors_active = {monitors_active}"
+            );
+        }
+    }
+}

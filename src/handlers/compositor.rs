@@ -399,11 +399,18 @@ impl CompositorHandler for State {
             let output = output.cloned();
             let instances = self.niri.mapped_instances_for_source(id);
             window.on_commit();
+            // We may have an unmap snapshot stored if a toplevel destroyed a subsurface before.
+            // A mapped desync subsurface commit indicates that the toplevel is not unmapping yet.
+            // Clear the unmap snapshot to release the wl_buffers stored in it.
+            let clear_unmap_snapshot = is_mapped(surface);
             for (instance_id, _) in &instances {
                 self.niri
                     .window_mru_ui
                     .update_window(&self.niri.layout, *instance_id);
                 self.niri.layout.update_window(instance_id, None);
+                if clear_unmap_snapshot {
+                    self.niri.layout.clear_unmap_snapshot(instance_id);
+                }
             }
             if output.is_some() {
                 for output in self.niri.outputs_for_source(id) {

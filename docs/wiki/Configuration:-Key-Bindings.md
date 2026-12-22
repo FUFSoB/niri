@@ -680,6 +680,15 @@ binds {
 }
 ```
 
+<sup>Since: next release</sup> You can disable the notification that niri sends after capturing a screenshot with the `send-notification=false` property.
+
+```kdl
+binds {
+    // There will be no notification.
+    Alt+Print { screenshot-window send-notification=false; }
+}
+```
+
 #### `toggle-keyboard-shortcuts-inhibit`
 
 <sup>Since: 25.02</sup>
@@ -719,3 +728,43 @@ binds {
 
 The toggle state is combined with the [`off` setting](./Configuration:-Input.md#pointing-devices) in the config: both the config and the toggle must allow the touchpad for it to be enabled.
 The toggle state resets when niri restarts, and applies to newly hot-plugged touchpads.
+
+#### `move-column-to-new-workspace-below`, `move-column-to-new-workspace-above`, `move-window-to-new-workspace-below`, `move-window-to-new-workspace-above`
+
+<sup>Since: next release</sup>
+
+Move the focused column or window to a new workspace, inserted right below or above the focused workspace.
+
+You can pass a workspace index or name to insert the new workspace next to that workspace instead.
+Like with `move-column-to-workspace`, the `focus=false` property keeps the focus on the current workspace.
+
+```kdl
+binds {
+    Mod+Ctrl+Shift+Page_Down { move-column-to-new-workspace-below; }
+    Mod+Ctrl+Shift+Page_Up   { move-column-to-new-workspace-above; }
+
+    // Put the window into a new workspace right below the "chat" workspace.
+    Mod+Ctrl+C { move-window-to-new-workspace-below "chat" focus=false; }
+}
+```
+
+#### `focus-workspace`, `focus-workspace-down`, `focus-workspace-up`, `focus-workspace-previous`
+
+Switch to a different workspace on the focused monitor.
+
+You can pass a workspace index or [name](./Configuration:-Named-Workspaces.md) to `focus-workspace`.
+
+<sup>Since: next release</sup> You can switch instantly using the `skip-animation=true` property (or `--skip-animation` in `niri msg action`).
+
+```kdl
+binds {
+    // Switch to the workspace below, skipping the animation.
+    Mod+Page_Down { focus-workspace-down skip-animation=true; }
+
+    // Switch to the first workspace on the focused monitor.
+    Mod+1 { focus-workspace 1; }
+
+    // Switch to the "chat" workspace, skipping the animation.
+    Mod+C { focus-workspace "chat" skip-animation=true; }
+}
+```

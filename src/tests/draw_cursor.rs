@@ -498,7 +498,7 @@ fn screenshot_ui_shows_live_pointer_above_always_hidden_window() {
     move_cursor_to_window(&mut f, window);
     set_cursor_image(&mut f, CursorImageStatus::default_named());
 
-    f.niri_state().open_screenshot_ui(false, None);
+    f.niri_state().open_screenshot_ui(false, true, None);
     f.niri_complete_animations();
     assert!(f.niri().screenshot_ui.is_open());
 
@@ -518,7 +518,7 @@ fn screenshot_ui_does_not_show_pointer_in_window_screencast_for_always_hidden_wi
     move_cursor_to_window(&mut f, window);
     set_cursor_image(&mut f, CursorImageStatus::default_named());
 
-    f.niri_state().open_screenshot_ui(false, None);
+    f.niri_state().open_screenshot_ui(false, true, None);
     f.niri_complete_animations();
     assert!(f.niri().screenshot_ui.is_open());
 
@@ -1070,7 +1070,7 @@ fn workspace_screencast_keeps_cursor_over_sticky_window_on_inactive_workspace() 
         .monitor_for_output_mut(&output)
         .unwrap()
         .add_workspace_bottom();
-    f.niri().layout.switch_workspace_down();
+    f.niri().layout.switch_workspace_down(true);
 
     let without_pointer = render_workspace_screencast_pixels(&mut f, &output, workspace_id, false);
     let with_pointer = render_workspace_screencast_pixels(&mut f, &output, workspace_id, true);
@@ -1092,7 +1092,7 @@ fn workspace_screencast_keeps_cursor_over_layer_surface_on_inactive_workspace() 
         .monitor_for_output_mut(&output)
         .unwrap()
         .add_workspace_bottom();
-    f.niri().layout.switch_workspace_down();
+    f.niri().layout.switch_workspace_down(true);
     move_cursor_to_point(&mut f, Point::from((10.0, 10.0)));
 
     let without_pointer = render_workspace_screencast_pixels(&mut f, &output, workspace_id, false);

@@ -46,7 +46,7 @@ fn introspect_windows_follow_picker_entry_order() {
         .monitor_for_output_mut(&output)
         .unwrap()
         .add_workspace_bottom();
-    f.niri().layout.switch_workspace_down();
+    f.niri().layout.switch_workspace_down(true);
 
     create_window(&mut f, id, "ws2", (40, 30));
 

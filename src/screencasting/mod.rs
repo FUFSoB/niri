@@ -584,6 +584,7 @@ impl Niri {
             }
         });
 
+        let mut visible = HashSet::new();
         self.layout.with_windows_mut(|mapped, _| {
             let id = mapped.id().get();
             let is_window_target = window_targets.contains(&id);
@@ -592,7 +593,11 @@ impl Niri {
 
             mapped.set_is_window_cast_target(is_window_target);
             mapped.set_is_screen_cast_target(is_screen_target);
+            if is_window_target || is_screen_target {
+                visible.insert(mapped.source_id());
+            }
         });
+        self.mark_windows_visible(&visible);
     }
 
     pub fn refresh_mapped_cast_outputs(&mut self) {

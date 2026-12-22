@@ -2,7 +2,7 @@
 {
   description = "Niri: A scrollable-tiling Wayland compositor.";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
   outputs =
     {
@@ -70,10 +70,10 @@
           lib,
           cairo,
           dbus,
-          libGL,
+          libglvnd,
           libdisplay-info,
-          libdisplay-info_0_3 ? libdisplay-info,
           libinput,
+          eudev,
           seatd,
           libxkbcommon,
           libgbm,
@@ -81,16 +81,17 @@
           pipewire,
           pkg-config,
           rustPlatform,
-          systemd,
+          systemdLibs,
           wayland,
           installShellFiles,
+          copyDesktopItems,
           withDbus ? true,
           withSystemd ? true,
           withScreencastSupport ? true,
           withDinit ? false,
         }:
 
-        rustPlatform.buildRustPackage {
+        rustPlatform.buildRustPackage (finalAttrs: {
           pname = "niri";
           version = revision;
 
@@ -117,11 +118,14 @@
 
           cargoLock = {
             lockFile = ./Cargo.lock;
-            # Both crates come from the same pinned Smithay repo revision, so
-            # they share the same fetchgit fixed-output hash.
+            # Crates that come from the same pinned repo revision share the same fetchgit
+            # fixed-output hash.
             outputHashes = {
-              "smithay-0.7.0" = "sha256-YD7P5iZAr+0XdeURhq6DkRkFws6Dpn0zSU5Y9qvsyZQ=";
-              "smithay-drm-extras-0.1.0" = "sha256-YD7P5iZAr+0XdeURhq6DkRkFws6Dpn0zSU5Y9qvsyZQ=";
+              "smithay-0.7.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+              "smithay-drm-extras-0.1.0" = "sha256-19kKXUdS/dTRBUkJJoyauS6znT0I7uQcozA5VeNTyo8=";
+              "libdisplay-info-0.3.0" = "sha256-aP/ZTATArRJDxAf8vXTVBh+UFQTVungUYXk5ifr70rI=";
+              "libdisplay-info-derive-0.1.1" = "sha256-aP/ZTATArRJDxAf8vXTVBh+UFQTVungUYXk5ifr70rI=";
+              "libdisplay-info-sys-0.3.0" = "sha256-aP/ZTATArRJDxAf8vXTVBh+UFQTVungUYXk5ifr70rI=";
             };
           };
 
@@ -131,25 +135,26 @@
             rustPlatform.bindgenHook
             pkg-config
             installShellFiles
+            copyDesktopItems
           ];
 
-          buildInputs =
-            [
-              cairo
-              dbus
-              libGL
-              libdisplay-info_0_3
-              libinput
-              seatd
-              libxkbcommon
-              libgbm
-              pango
-              wayland
-            ]
-            ++ lib.optional (withDbus || withScreencastSupport || withSystemd) dbus
-            ++ lib.optional withScreencastSupport pipewire
-            # Also includes libudev
-            ++ lib.optional withSystemd systemd;
+          buildInputs = [
+            cairo
+            libglvnd
+            libdisplay-info
+            libinput
+            seatd
+            libxkbcommon
+            libgbm
+            pango
+            wayland
+          ]
+          ++ lib.optional (withDbus || withScreencastSupport || withSystemd) dbus
+          ++ lib.optional withScreencastSupport pipewire
+          # Also includes libudev
+          ++ lib.optional withSystemd systemdLibs
+          # Alternative libudev implementation
+          ++ lib.optional (!withSystemd) eudev;
 
           buildFeatures =
             lib.optional withDbus "dbus"
@@ -180,13 +185,17 @@
               --nushell <($out/bin/niri completions nushell) \
               --zsh <($out/bin/niri completions zsh)
 
-              install -Dm644 resources/niri.desktop -t $out/share/wayland-sessions
-              install -Dm644 resources/niri-portals.conf -t $out/share/xdg-desktop-portal
+            install -Dm644 resources/niri.desktop -t $out/share/wayland-sessions
+            install -Dm644 resources/niri-portals.conf -t $out/share/xdg-desktop-portal
+            install -Dm644 resources/niri.png -t $out/share/icons/hicolor/256x256/apps
+            install -Dm644 resources/niri.svg -t $out/share/icons/hicolor/scalable/apps
           ''
           + lib.optionalString withSystemd ''
             install -Dm755 resources/niri-session $out/bin/niri-session
             install -Dm644 resources/niri{.service,-shutdown.target} -t $out/lib/systemd/user
           '';
+
+          desktopItems = [ "${finalAttrs.src}/resources/rs.bxt.niri.desktop" ];
 
           env = {
             # Force linking with libEGL and libwayland-client so they end up in RPATH and
@@ -215,7 +224,7 @@
             mainProgram = "niri";
             platforms = lib.platforms.linux;
           };
-        };
+        });
 
       inherit (nixpkgs) lib;
       # Support all Linux systems that the nixpkgs flake exposes
