@@ -794,7 +794,11 @@ impl ScreencopyHandler for State {
         // If with_damage then push it onto the queue for redraw of the output,
         // otherwise render it immediately.
         if screencopy.with_damage() {
+            let output = screencopy.output().clone();
             self.niri.screencopy_state.push(manager, screencopy);
+            // The output may have changed since the client's previous frame, with no redraw to come
+            // that would show it.
+            self.niri.queue_redraw(&output);
         } else {
             self.backend.with_primary_renderer(|renderer| {
                 if let Err(err) = self
