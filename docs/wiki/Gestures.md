@@ -120,7 +120,7 @@ You can disable these swipes in the [`touchscreen-swipe` gestures config](./Conf
 
 #### Interactive Move
 
-<sup>Since: next release</sup>
+<sup>Since: 26.12</sup>
 
 You can move windows by holding <kbd>Mod</kbd> and dragging the window with a tablet pen.
 
